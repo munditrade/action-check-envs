@@ -7,25 +7,50 @@ import hvac
 import yaml
 
 
+def place(service, environment):
+    '''
+    Where the secrets of a service live. Production is in KV v2, mount apps-prd
+    '''
+    if environment == 'prd':
+        return f'apps-prd/{rootEngine}/{service}'
+    return f'{rootEngine}/{service}/{environment}'
+
+
+def read_keys(service, environment):
+    '''
+    Names of the secrets of a service, never their values
+    '''
+    if environment == 'prd':
+        try:
+            secret = client.secrets.kv.v2.read_secret_version(
+                path=f'{rootEngine}/{service}', mount_point='apps-prd')
+        except hvac.exceptions.InvalidPath:
+            print(f':: {place(service, environment)} does not exist in Vault')
+            return set()
+        return set(secret['data']['data'])
+    secret = client.secrets.kv.v1.read_secret(
+        path=service + '/' + environment, mount_point=rootEngine)
+    return set(secret['data'])
+
+
 def promote():
     '''
     Check for promote workflow
     '''
     service = sys.argv[2]
     environment = sys.argv[3]
-    all_secrets = client.secrets.kv.v1.read_secret(
-        path=service + '/' + environment, mount_point=rootEngine)
+    all_secrets = read_keys(service, environment)
     file = f'deploy/{environment}/{service}.yaml'
     missing_secrets = []
     with open(file, "r", encoding="utf-8") as stream:
         try:
             for env in yaml.safe_load(stream)['env']:
                 if 'secret' in env.keys():
-                    if env['secret'] in all_secrets['data'].keys():
+                    if env['secret'] in all_secrets:
                         pass
                     else:
                         missing_secrets.append(
-                            f"{rootEngine}/{service}/{environment}/{env['secret']}")
+                            f"{place(service, environment)}/{env['secret']}")
         except yaml.YAMLError as exc:
             print(exc)
     if len(missing_secrets) > 0:
@@ -52,17 +77,16 @@ def envs():
             splitted = file.split('/')
             environment = splitted[1]
             service = splitted[2].split('.')[0]
-            all_secrets = client.secrets.kv.v1.read_secret(
-                path=service + '/' + environment, mount_point=rootEngine)
+            all_secrets = read_keys(service, environment)
             with open(file, "r", encoding="utf-8") as stream:
                 try:
                     for env in yaml.safe_load(stream)['env']:
                         if 'secret' in env.keys():
-                            if env['secret'] in all_secrets['data'].keys():
+                            if env['secret'] in all_secrets:
                                 pass
                             else:
                                 missing_secrets.append(
-                                    f"{rootEngine}/{service}/{environment}/{env['secret']}")
+                                    f"{place(service, environment)}/{env['secret']}")
                 except yaml.YAMLError as exc:
                     print(exc)
         if len(missing_secrets) > 0:
